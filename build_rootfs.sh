@@ -99,53 +99,24 @@ elif [ "$distro" = "alpine" ]; then
   chroot_script="/opt/setup_rootfs_alpine.sh"
 
 elif [ "$distro" = "artix" ]; then
-  #artix is a rolling-release, systemd-free, arch-based distro (openrc/runit/s6/dinit).
-  #on amd64 we bootstrap it with pacman, borrowed from arch's own relocatable bootstrap
-  #tarball, since there's no debootstrap/apk-tools-static equivalent we can fetch standalone.
-  #on arm64 there is no official artix arch64 port, so we use armtix
-  #(https://armtix.artixlinux.org), a community-maintained aarch64 port of artix which
-  #ships ready-made generic rootfs tarballs that already contain a working pacman + repo
-  #config, so no bootstrapping step is needed there.
   assert_deps "zstd"
 
   if [ "$arch" = "arm64" ]; then
-    #only https://armtix.artixlinux.org is actually live right now (the other two
-    #mirrors listed on armtix's own homepage are currently dead: repo.xdan.eu 404s
-    #and armtixlinux.org refuses connections), so there's no real alternate host to
-    #fall back to. what we can do is make the request itself look less like a bot,
-    #since this mirror is cloudflare-fronted and the big file download has been
-    #observed failing (http error) even though the small listing page loads fine -
-    #that pattern usually means a waf/rate-limit rule keyed on the request itself,
-    #not that the file is actually unavailable.
     armtix_images_url="https://armtix.artixlinux.org/images/"
     armtix_user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     print_info "downloading armtix (aarch64 artix) image list"
-    #this page has been observed serving either a bare plain-text listing or a
-    #themed html autoindex (with the filename wrapped in an <a href="..."> link)
-    #depending on the request, so don't anchor to either markup style - just match
-    #the filename itself wherever it appears on the line. it may appear twice per
-    #line (once in the href, once as the link text); sort -u dedupes.
-    #"|| true" so a real http error here falls through to the "couldn't find" check
-    #below instead of killing the whole script via set -e with no explanation
     armtix_listing="$(wget -qO- --tries=3 --timeout=20 --user-agent="$armtix_user_agent" \
       --header="Accept: text/html" "$armtix_images_url" || true)"
     armtix_image_name="$(echo "$armtix_listing" | pcregrep -o1 '(armtix-openrc-[0-9]{8}\.tar\.xz)' | sort -u | tail -n1)"
     if [ -z "$armtix_image_name" ]; then
       print_error "couldn't find an armtix-openrc image on $armtix_images_url"
-      print_error "raw listing returned by the server:"
-      echo "$armtix_listing"
       exit 1
     fi
     armtix_image_path="/tmp/$armtix_image_name"
     armtix_image_url="$armtix_images_url$armtix_image_name"
 
     print_info "downloading and extracting the armtix rootfs image (this is a ~1gb download)"
-    #retry with backoff, a full browser user-agent/headers, and a referer pointing
-    #at the listing page we just loaded (some basic waf rules check for exactly
-    #this - a direct file request with no referer is a common bot tell). if wget
-    #still gets rejected, fall back to curl, since a different http client can
-    #sometimes get through where another one doesn't.
     download_ok=""
     if wget --tries=5 --waitretry=10 --timeout=60 -q --show-progress \
       --user-agent="$armtix_user_agent" --header="Referer: $armtix_images_url" \
@@ -160,21 +131,17 @@ elif [ "$distro" = "artix" ]; then
       fi
     fi
     if [ -z "$download_ok" ]; then
-      print_error "couldn't download $armtix_image_name - the mirror may be blocking this network/IP range"
+      print_error "couldn't download $armtix_image_name"
       exit 1
     fi
-    #a "successful" download could still be a cloudflare challenge page or a
-    #truncated file rather than the real archive, so verify it's valid xz before
-    #extracting, instead of silently extracting garbage and failing confusingly later
     if ! xz -t "$armtix_image_path" 2>/dev/null; then
-      print_error "the downloaded armtix image isn't a valid xz archive (got blocked/corrupted content)"
+      print_error "the downloaded armtix image isn't a valid xz archive"
       exit 1
     fi
 
     tar --xz --numeric-owner -xpf "$armtix_image_path" -C "$rootfs_dir"
     rm -f "$armtix_image_path"
 
-    #armtix packages are currently unsigned, matching their own setup instructions
     sed -i 's/^SigLevel.*/SigLevel = Never/' "$rootfs_dir/etc/pacman.conf"
 
   else
@@ -191,19 +158,14 @@ elif [ "$distro" = "artix" ]; then
 
     print_info "pointing the bootstrap pacman at artix's repos"
     cp /etc/resolv.conf "$runner_root/etc/resolv.conf"
-    #gitea.artixlinux.org appears to sit behind the same cloudflare setup as
-    #armtix.artixlinux.org, which can return a challenge/interstitial page with a
-    #200 status for plain wget requests instead of real content or a real 404. a
-    #200 status alone doesn't mean we got a usable mirrorlist, so don't just trust
-    #wget's exit code here - actually check the file has real "Server = " lines in
-    #it before accepting it, and only then stop trying the remaining urls.
+    sed -i 's/^#Architecture = auto/Architecture = auto/' "$runner_root/etc/pacman.conf"
+    if ! grep -q '^Architecture' "$runner_root/etc/pacman.conf"; then
+      sed -i '/\[options\]/a Architecture = auto' "$runner_root/etc/pacman.conf"
+    fi
     mirrorlist_dest="$runner_root/etc/pacman.d/mirrorlist-artix"
     mirrorlist_urls="https://gitea.artixlinux.org/packages/artix-mirrorlist/raw/branch/master/mirrorlist https://raw.githubusercontent.com/artix-linux/packages/master/artix-mirrorlist/repos/core-any/mirrorlist"
     mirrorlist_ok=""
     for url in $mirrorlist_urls; do
-      #the trailing "|| true" matters: without it, set -e kills the whole script the
-      #moment one url returns a real http error, and the loop never gets a chance to
-      #try the next one
       wget -qO "$mirrorlist_dest" \
         --user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
         "$url" 2>/dev/null || true
@@ -213,12 +175,9 @@ elif [ "$distro" = "artix" ]; then
       fi
     done
     if [ -z "$mirrorlist_ok" ]; then
-      print_error "couldn't fetch a usable artix mirrorlist from any source (got blocked/empty/invalid content from each)"
+      print_error "couldn't fetch a usable artix mirrorlist"
       exit 1
     fi
-    #artix packages first (so they take priority), then the stock arch repos as a
-    #fallback for shared base packages. packages are left unsigned here to avoid
-    #having to bootstrap a pacman keyring just for a one-shot automated build.
     cat >> "$runner_root/etc/pacman.conf" << END
 
 [system]
@@ -235,8 +194,6 @@ Include = /etc/pacman.d/mirrorlist-artix
 END
 
     print_info "bootstraping artix chroot with pacman"
-    #pacman's --dbpath won't create missing parent directories on its own, and
-    #rootfs_dir starts out completely empty, so create the path it expects first
     mkdir -p "$rootfs_dir/var/lib/pacman" "$rootfs_dir/var/cache/pacman/pkg"
     mkdir -p "$runner_root/target"
     chroot_mounts_runner="proc sys dev run"
