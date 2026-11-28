@@ -126,8 +126,10 @@ elif [ "$distro" = "artix" ]; then
     #depending on the request, so don't anchor to either markup style - just match
     #the filename itself wherever it appears on the line. it may appear twice per
     #line (once in the href, once as the link text); sort -u dedupes.
+    #"|| true" so a real http error here falls through to the "couldn't find" check
+    #below instead of killing the whole script via set -e with no explanation
     armtix_listing="$(wget -qO- --tries=3 --timeout=20 --user-agent="$armtix_user_agent" \
-      --header="Accept: text/html" "$armtix_images_url")"
+      --header="Accept: text/html" "$armtix_images_url" || true)"
     armtix_image_name="$(echo "$armtix_listing" | pcregrep -o1 '(armtix-openrc-[0-9]{8}\.tar\.xz)' | sort -u | tail -n1)"
     if [ -z "$armtix_image_name" ]; then
       print_error "couldn't find an armtix-openrc image on $armtix_images_url"
@@ -199,9 +201,12 @@ elif [ "$distro" = "artix" ]; then
     mirrorlist_urls="https://gitea.artixlinux.org/packages/artix-mirrorlist/raw/branch/master/mirrorlist https://raw.githubusercontent.com/artix-linux/packages/master/artix-mirrorlist/repos/core-any/mirrorlist"
     mirrorlist_ok=""
     for url in $mirrorlist_urls; do
+      #the trailing "|| true" matters: without it, set -e kills the whole script the
+      #moment one url returns a real http error, and the loop never gets a chance to
+      #try the next one
       wget -qO "$mirrorlist_dest" \
         --user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
-        "$url" 2>/dev/null
+        "$url" 2>/dev/null || true
       if grep -q "^Server" "$mirrorlist_dest" 2>/dev/null; then
         mirrorlist_ok="1"
         break
