@@ -162,6 +162,8 @@ elif [ "$distro" = "artix" ]; then
     if ! grep -q '^Architecture' "$runner_root/etc/pacman.conf"; then
       sed -i '/\[options\]/a Architecture = auto' "$runner_root/etc/pacman.conf"
     fi
+    sed -i '/^\[core\]$/,/^Include = \/etc\/pacman\.d\/mirrorlist$/ s/^/#/' "$runner_root/etc/pacman.conf"
+    sed -i '/^\[extra\]$/,/^Include = \/etc\/pacman\.d\/mirrorlist$/ s/^/#/' "$runner_root/etc/pacman.conf"
     mirrorlist_dest="$runner_root/etc/pacman.d/mirrorlist-artix"
     mirrorlist_urls="https://gitea.artixlinux.org/packages/artix-mirrorlist/raw/branch/master/mirrorlist https://raw.githubusercontent.com/artix-linux/packages/master/artix-mirrorlist/repos/core-any/mirrorlist"
     mirrorlist_ok=""
