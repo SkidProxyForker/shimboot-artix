@@ -2,8 +2,6 @@
 
 #setup the artix linux rootfs
 #this is meant to be run within the chroot created by build_rootfs.sh
-#artix is arch-based and systemd-free; this script configures it to use openrc,
-#following the same general shape as setup_rootfs_alpine.sh
 
 DEBUG="$1"
 set -e
@@ -68,13 +66,16 @@ fi
 #enable the display manager if we installed one above
 for dm in lightdm sddm; do
   if pacman -Qq "$dm" >/dev/null 2>&1; then
+    $PACMAN -S "$dm-openrc"
     rc-update add "$dm" default
     break
   fi
 done
 
-#enable core openrc services. artix uses eudev (not mdev/busybox like alpine), so the
-#service names differ slightly from setup_rootfs_alpine.sh
+#artix splits each daemon from its openrc init script into separate packages
+$PACMAN -S acpid acpid-openrc cronie cronie-openrc dbus-openrc syslog-ng syslog-ng-openrc
+
+#enable core openrc services
 rc-update add acpid default
 rc-update add bootmisc boot
 rc-update add cronie default
@@ -116,9 +117,10 @@ fi
 
 #install base packages
 if [ -z "$disable_base_pkgs" ]; then
-  $PACMAN -S elogind networkmanager network-manager-applet wpa_supplicant \
+  $PACMAN -S elogind elogind-openrc networkmanager networkmanager-openrc \
+    network-manager-applet wpa_supplicant wpa_supplicant-openrc \
     polkit sudo zram-generator cloud-utils-growpart nano mousepad \
-    dhcpcd base-devel
+    dhcpcd dhcpcd-openrc base-devel
 
   rc-update add NetworkManager default
   rc-update add elogind boot
