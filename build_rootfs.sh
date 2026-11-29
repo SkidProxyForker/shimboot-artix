@@ -196,8 +196,6 @@ Include = /etc/pacman.d/mirrorlist-artix
 END
 
     print_info "bootstraping artix chroot with pacman"
-    cat "$runner_root/etc/pacman.conf"
-    cat "$runner_root/etc/pacman.d/mirrorlist-artix"
     mkdir -p "$rootfs_dir/var/lib/pacman" "$rootfs_dir/var/cache/pacman/pkg"
     mkdir -p "$runner_root/target"
     chroot_mounts_runner="proc sys dev run"
@@ -215,7 +213,7 @@ END
     trap unmount_runner EXIT
 
     chroot "$runner_root" pacman -Sy --root /target --dbpath /target/var/lib/pacman \
-      --noconfirm --overwrite '*' base openrc-system openrc-world elogind-openrc
+      --noconfirm --overwrite '*' base openrc elogind-openrc
 
     unmount_runner
     trap - EXIT
